@@ -9,13 +9,13 @@
 @media (prefers-color-scheme:dark){:root{--bg:#0f1a13;--card:#17251c;--ink:#eaf2ec;--mute:#9bb0a2;--line:#2b3f32;--accent:#4cc37a;--accent-ink:#06210f;--danger:#ff8a80}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 "Avenir Next",system-ui,sans-serif}
-main{max-width:900px;margin:0 auto;padding:20px 16px 60px}
+main{max-width:700px;margin:0 auto;padding:20px 16px 60px}
 h1{font-size:28px;margin:8px 0 18px;letter-spacing:-.02em}
-button,input,select{font:inherit;color:inherit}
+button,input{font:inherit;color:inherit}
 button{cursor:pointer;border:1px solid var(--line);background:var(--card);border-radius:10px;padding:10px 14px}
 button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
 button.danger{color:var(--danger)}
-button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--accent);outline-offset:1px}
+button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:1px}
 .players{display:grid;gap:10px}
 .player{display:flex;justify-content:space-between;align-items:center;width:100%;text-align:left;padding:18px;font-size:20px;font-weight:600}
 .player small{color:var(--mute);font-weight:400;font-size:14px}
@@ -23,11 +23,12 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 .add input{flex:1;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--card)}
 .bar{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
 .wrap{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:var(--card)}
-table{border-collapse:collapse;width:100%;min-width:760px}
+table{border-collapse:collapse;width:100%}
 th{text-align:left;font-size:14px;color:var(--mute);padding:10px 8px;border-bottom:1px solid var(--line);font-weight:600}
 td{padding:4px;border-bottom:1px solid var(--line)}
-td input,td select{width:100%;padding:8px;border:1px solid transparent;border-radius:8px;background:transparent}
-td input:focus,td select:focus{border-color:var(--accent)}
+td input{width:100%;padding:8px;border:1px solid transparent;border-radius:8px;background:transparent}
+td input:focus{border-color:var(--accent)}
+td.no{width:90px}
 .msg{color:var(--danger);padding:12px 0}
 </style>
 </head>
@@ -40,22 +41,7 @@ const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZ
 
 const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const app = document.getElementById("app");
-const TYPES = ["Open", "Penalty", "Free kick"];
-const TIER = { S: ["#e5484d", "#fff"], A: ["#f08c00", "#14231a"], B: ["#e5c100", "#14231a"], C: ["#3fa34d", "#fff"], D: ["#3b82f6", "#fff"] };
-const COLS = [
-  ["goal_no", "Goal number", "number"],
-  ["goal_type", "Goal type", "type"],
-  ["tier", "Tier", "tier"],
-  ["opponent", "Opponent", "text"],
-  ["date", "Date", "bsdate"],
-  ["video", "Video link", "url"]
-];
-
-function validDate(v) {
-  const m = /^(\d{4})\/(\d{2})\/(\d{2})$/.exec(v);
-  return !!m && +m[2] >= 1 && +m[2] <= 12 && +m[3] >= 1 && +m[3] <= 32;
-}
-const isBlank = r => !r.goal_type && !r.tier && !r.opponent && !r.video;
+const isBlank = r => !r.video;
 
 function h(tag, props = {}, ...kids) {
   const e = document.createElement(tag);
@@ -68,7 +54,7 @@ async function home() {
   app.replaceChildren(h("h1", { textContent: "Players" }));
   const [{ data: players, error }, { data: goals }] = await Promise.all([
     db.from("players").select("*").order("created_at"),
-    db.from("goals").select("player_id,goal_type,tier,opponent,video")
+    db.from("goals").select("player_id,video")
   ]);
   if (error) return app.append(h("div", { className: "msg", textContent: "Could not load players: " + error.message }));
   const counts = {};
@@ -106,8 +92,8 @@ async function player(id) {
   const exp = h("button", { textContent: "Download Excel (CSV)" });
   exp.onclick = () => {
     const esc = v => '"' + String(v ?? "").replace(/"/g, '""') + '"';
-    const csv = [COLS.map(c => esc(c[1])).join(",")]
-      .concat(rows.filter(r => !isBlank(r)).map(r => COLS.map(c => esc(r[c[0]])).join(","))).join("\n");
+    const csv = [esc("Goal number") + "," + esc("Video link")]
+      .concat(rows.filter(r => !isBlank(r)).map(r => esc(r.goal_no) + "," + esc(r.video))).join("\n");
     const a = h("a", { href: URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv" })), download: p.name + ".csv" });
     a.click();
   };
@@ -120,78 +106,37 @@ async function player(id) {
   app.append(h("div", { className: "bar" }, exp, del));
 
   const tbody = h("tbody");
-  const thead = h("tr", {}, ...COLS.map(c => h("th", { textContent: c[1] })), h("th", { textContent: "Open" }), h("th"));
+  const thead = h("tr", {}, h("th", { textContent: "Goal number" }), h("th", { textContent: "Video link" }), h("th", { textContent: "Open" }), h("th"));
   app.append(h("div", { className: "wrap" }, h("table", {}, h("thead", {}, thead), tbody)));
 
-  const dateInputs = new Map();
   let adding = false;
   async function addNext() {
     if (adding) return;
     adding = true;
     const last = rows[rows.length - 1];
     const n = last && last.goal_no !== null && last.goal_no !== undefined ? Number(last.goal_no) + 1 : rows.length + 1;
-    const { data } = await db.from("goals").insert({ player_id: id, goal_no: n, date: last && last.date ? last.date : null }).select().single();
+    const { data } = await db.from("goals").insert({ player_id: id, goal_no: n }).select().single();
     if (data) { rows.push(data); tbody.append(renderRow(data)); }
     adding = false;
   }
 
-  function paint(sel) {
-    const c = TIER[sel.value];
-    sel.style.background = c ? c[0] : "transparent";
-    sel.style.color = c ? c[1] : "inherit";
-  }
-
   function renderRow(r) {
     const tr = h("tr");
-    let playCell;
-    COLS.forEach(([key, label, kind]) => {
-      let inp;
-      if (kind === "type" || kind === "tier") {
-        const opts = kind === "type" ? TYPES : Object.keys(TIER);
-        inp = h("select", { ariaLabel: label }, h("option", { value: "", textContent: "-" }),
-          ...opts.map(o => h("option", { value: o, textContent: o })));
-        inp.value = r[key] || "";
-        if (kind === "tier") paint(inp);
-      } else {
-        inp = h("input", { type: kind === "bsdate" ? "text" : kind, value: r[key] ?? "", ariaLabel: label });
-        if (kind === "bsdate") {
-          dateInputs.set(r, inp);
-          inp.placeholder = "2083/09/27";
-          inp.inputMode = "numeric";
-          inp.maxLength = 10;
-          inp.oninput = () => {
-            const d = inp.value.replace(/\D/g, "").slice(0, 8);
-            inp.value = d.length > 6 ? d.slice(0, 4) + "/" + d.slice(4, 6) + "/" + d.slice(6)
-                      : d.length > 4 ? d.slice(0, 4) + "/" + d.slice(4) : d;
-          };
-        }
-      }
-      inp.onchange = async () => {
-        if (kind === "bsdate" && inp.value && !validDate(inp.value)) { inp.style.borderColor = "var(--danger)"; return; }
-        inp.style.borderColor = "";
-        if (kind === "tier") paint(inp);
-        const v = inp.value === "" ? null : (kind === "number" ? Number(inp.value) : inp.value);
-        const old = r[key];
-        r[key] = v;
-        if (key === "video") playCell.replaceChildren(v ? h("a", { href: v, target: "_blank", rel: "noopener", textContent: "Play" }) : "");
-        await db.from("goals").update({ [key]: v }).eq("id", r.id);
-        if (key === "date" && v) {
-          const nx = rows[rows.indexOf(r) + 1];
-          if (nx && isBlank(nx) && (!nx.date || nx.date === old)) {
-            nx.date = v;
-            if (dateInputs.get(nx)) dateInputs.get(nx).value = v;
-            await db.from("goals").update({ date: v }).eq("id", nx.id);
-          }
-        }
-        if (r === rows[rows.length - 1]) addNext();
-      };
-      tr.append(h("td", {}, inp));
-    });
-    playCell = h("td", {}, r.video ? h("a", { href: r.video, target: "_blank", rel: "noopener", textContent: "Play" }) : "");
-    tr.append(playCell);
+    const num = h("input", { type: "number", value: r.goal_no ?? "", ariaLabel: "Goal number" });
+    const vid = h("input", { type: "url", value: r.video ?? "", ariaLabel: "Video link", placeholder: "Paste video link" });
+    const playCell = h("td", {}, r.video ? h("a", { href: r.video, target: "_blank", rel: "noopener", textContent: "Play" }) : "");
+    const save = key => async e => {
+      const v = e.target.value === "" ? null : (key === "goal_no" ? Number(e.target.value) : e.target.value);
+      r[key] = v;
+      if (key === "video") playCell.replaceChildren(v ? h("a", { href: v, target: "_blank", rel: "noopener", textContent: "Play" }) : "");
+      await db.from("goals").update({ [key]: v }).eq("id", r.id);
+      if (r === rows[rows.length - 1]) addNext();
+    };
+    num.onchange = save("goal_no");
+    vid.onchange = save("video");
     const x = h("button", { className: "danger", textContent: "Delete", ariaLabel: "Delete row" });
     x.onclick = async () => { await db.from("goals").delete().eq("id", r.id); player(id); };
-    tr.append(h("td", {}, x));
+    tr.append(h("td", { className: "no" }, num), h("td", {}, vid), playCell, h("td", {}, x));
     return tr;
   }
 
@@ -206,7 +151,7 @@ function route() {
 window.addEventListener("hashchange", route);
 document.addEventListener("visibilitychange", () => {
   const a = document.activeElement;
-  if (!document.hidden && !(a && (a.tagName === "INPUT" || a.tagName === "SELECT"))) route();
+  if (!document.hidden && !(a && a.tagName === "INPUT")) route();
 });
 route();
 </script>
