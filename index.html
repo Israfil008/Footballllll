@@ -11,11 +11,11 @@
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 "Avenir Next",system-ui,sans-serif}
 main{max-width:900px;margin:0 auto;padding:20px 16px 60px}
 h1{font-size:28px;margin:8px 0 18px;letter-spacing:-.02em}
-button,input{font:inherit;color:inherit}
+button,input,select{font:inherit;color:inherit}
 button{cursor:pointer;border:1px solid var(--line);background:var(--card);border-radius:10px;padding:10px 14px}
 button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
 button.danger{color:var(--danger)}
-button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:1px}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--accent);outline-offset:1px}
 .players{display:grid;gap:10px}
 .player{display:flex;justify-content:space-between;align-items:center;width:100%;text-align:left;padding:18px;font-size:20px;font-weight:600}
 .player small{color:var(--mute);font-weight:400;font-size:14px}
@@ -23,12 +23,11 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline
 .add input{flex:1;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--card)}
 .bar{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
 .wrap{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:var(--card)}
-table{border-collapse:collapse;width:100%;min-width:720px}
+table{border-collapse:collapse;width:100%;min-width:760px}
 th{text-align:left;font-size:14px;color:var(--mute);padding:10px 8px;border-bottom:1px solid var(--line);font-weight:600}
 td{padding:4px;border-bottom:1px solid var(--line)}
-td input{width:100%;padding:8px;border:1px solid transparent;border-radius:8px;background:transparent}
-td input:focus{border-color:var(--accent);background:var(--bg)}
-.empty{padding:24px;color:var(--mute)}
+td input,td select{width:100%;padding:8px;border:1px solid transparent;border-radius:8px;background:transparent}
+td input:focus,td select:focus{border-color:var(--accent)}
 .msg{color:var(--danger);padding:12px 0}
 </style>
 </head>
@@ -41,13 +40,22 @@ const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZ
 
 const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const app = document.getElementById("app");
+const TYPES = ["Open", "Penalty", "Free kick"];
+const TIER = { S: ["#e5484d", "#fff"], A: ["#f08c00", "#14231a"], B: ["#e5c100", "#14231a"], C: ["#3fa34d", "#fff"], D: ["#3b82f6", "#fff"] };
 const COLS = [
-  ["name", "Name", "text"],
   ["goal_no", "Goal number", "number"],
-  ["date", "Date", "date"],
+  ["goal_type", "Goal type", "type"],
+  ["tier", "Tier", "tier"],
   ["opponent", "Opponent", "text"],
+  ["date", "Date", "bsdate"],
   ["video", "Video link", "url"]
 ];
+
+function validDate(v) {
+  const m = /^(\d{4})\/(\d{2})\/(\d{2})$/.exec(v);
+  return !!m && +m[2] >= 1 && +m[2] <= 12 && +m[3] >= 1 && +m[3] <= 32;
+}
+const isBlank = r => !r.goal_type && !r.tier && !r.opponent && !r.video;
 
 function h(tag, props = {}, ...kids) {
   const e = document.createElement(tag);
@@ -60,16 +68,16 @@ async function home() {
   app.replaceChildren(h("h1", { textContent: "Players" }));
   const [{ data: players, error }, { data: goals }] = await Promise.all([
     db.from("players").select("*").order("created_at"),
-    db.from("goals").select("player_id")
+    db.from("goals").select("player_id,goal_type,tier,opponent,video")
   ]);
   if (error) return app.append(h("div", { className: "msg", textContent: "Could not load players: " + error.message }));
   const counts = {};
-  (goals || []).forEach(g => counts[g.player_id] = (counts[g.player_id] || 0) + 1);
+  (goals || []).filter(g => !isBlank(g)).forEach(g => counts[g.player_id] = (counts[g.player_id] || 0) + 1);
   const list = h("div", { className: "players" });
   players.forEach(p => {
     const b = h("button", { className: "player" },
       h("span", { textContent: p.name }),
-      h("small", { textContent: (counts[p.id] || 0) + " rows" }));
+      h("small", { textContent: (counts[p.id] || 0) + " goals" }));
     b.onclick = () => { location.hash = p.id; };
     list.append(b);
   });
@@ -87,20 +95,19 @@ async function home() {
 async function player(id) {
   const { data: p } = await db.from("players").select("*").eq("id", id).single();
   if (!p) return home();
-  const { data: rows, error } = await db.from("goals").select("*").eq("player_id", id).order("created_at");
+  const res = await db.from("goals").select("*").eq("player_id", id).order("created_at");
+  const rows = res.data || [];
   app.replaceChildren();
   const back = h("button", { textContent: "Back" });
   back.onclick = () => { location.hash = ""; };
   app.append(back, h("h1", { textContent: p.name }));
-  if (error) return app.append(h("div", { className: "msg", textContent: error.message }));
+  if (res.error) return app.append(h("div", { className: "msg", textContent: res.error.message }));
 
-  const addRow = h("button", { className: "primary", textContent: "Add row" });
-  addRow.onclick = async () => { await db.from("goals").insert({ player_id: id }); player(id); };
   const exp = h("button", { textContent: "Download Excel (CSV)" });
   exp.onclick = () => {
     const esc = v => '"' + String(v ?? "").replace(/"/g, '""') + '"';
     const csv = [COLS.map(c => esc(c[1])).join(",")]
-      .concat(rows.map(r => COLS.map(c => esc(r[c[0]])).join(","))).join("\n");
+      .concat(rows.filter(r => !isBlank(r)).map(r => COLS.map(c => esc(r[c[0]])).join(","))).join("\n");
     const a = h("a", { href: URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv" })), download: p.name + ".csv" });
     a.click();
   };
@@ -110,30 +117,75 @@ async function player(id) {
     await db.from("players").delete().eq("id", id);
     location.hash = "";
   };
-  app.append(h("div", { className: "bar" }, addRow, exp, del));
+  app.append(h("div", { className: "bar" }, exp, del));
 
-  if (!rows.length) return app.append(h("div", { className: "empty", textContent: "No rows yet. Tap Add row to start." }));
-
-  const thead = h("tr", {}, ...COLS.map(c => h("th", { textContent: c[1] })), h("th", { textContent: "Open" }), h("th"));
   const tbody = h("tbody");
-  rows.forEach(r => {
+  const thead = h("tr", {}, ...COLS.map(c => h("th", { textContent: c[1] })), h("th", { textContent: "Open" }), h("th"));
+  app.append(h("div", { className: "wrap" }, h("table", {}, h("thead", {}, thead), tbody)));
+
+  let adding = false;
+  async function addNext() {
+    if (adding) return;
+    adding = true;
+    const last = rows[rows.length - 1];
+    const n = last && last.goal_no !== null && last.goal_no !== undefined ? Number(last.goal_no) + 1 : rows.length + 1;
+    const { data } = await db.from("goals").insert({ player_id: id, goal_no: n, date: last && last.date ? last.date : null }).select().single();
+    if (data) { rows.push(data); tbody.append(renderRow(data)); }
+    adding = false;
+  }
+
+  function paint(sel) {
+    const c = TIER[sel.value];
+    sel.style.background = c ? c[0] : "transparent";
+    sel.style.color = c ? c[1] : "inherit";
+  }
+
+  function renderRow(r) {
     const tr = h("tr");
-    COLS.forEach(([key, label, type]) => {
-      const inp = h("input", { type, value: r[key] ?? "", ariaLabel: label });
+    let playCell;
+    COLS.forEach(([key, label, kind]) => {
+      let inp;
+      if (kind === "type" || kind === "tier") {
+        const opts = kind === "type" ? TYPES : Object.keys(TIER);
+        inp = h("select", { ariaLabel: label }, h("option", { value: "", textContent: "-" }),
+          ...opts.map(o => h("option", { value: o, textContent: o })));
+        inp.value = r[key] || "";
+        if (kind === "tier") paint(inp);
+      } else {
+        inp = h("input", { type: kind === "bsdate" ? "text" : kind, value: r[key] ?? "", ariaLabel: label });
+        if (kind === "bsdate") {
+          inp.placeholder = "2083/09/27";
+          inp.inputMode = "numeric";
+          inp.maxLength = 10;
+          inp.oninput = () => {
+            const d = inp.value.replace(/\D/g, "").slice(0, 8);
+            inp.value = d.length > 6 ? d.slice(0, 4) + "/" + d.slice(4, 6) + "/" + d.slice(6)
+                      : d.length > 4 ? d.slice(0, 4) + "/" + d.slice(4) : d;
+          };
+        }
+      }
       inp.onchange = async () => {
-        const v = inp.value === "" ? null : (type === "number" ? Number(inp.value) : inp.value);
+        if (kind === "bsdate" && inp.value && !validDate(inp.value)) { inp.style.borderColor = "var(--danger)"; return; }
+        inp.style.borderColor = "";
+        if (kind === "tier") paint(inp);
+        const v = inp.value === "" ? null : (kind === "number" ? Number(inp.value) : inp.value);
+        r[key] = v;
+        if (key === "video") playCell.replaceChildren(v ? h("a", { href: v, target: "_blank", rel: "noopener", textContent: "Play" }) : "");
         await db.from("goals").update({ [key]: v }).eq("id", r.id);
+        if (r === rows[rows.length - 1]) addNext();
       };
       tr.append(h("td", {}, inp));
     });
-    const open = r.video ? h("a", { href: r.video, target: "_blank", rel: "noopener", textContent: "Play" }) : h("span");
-    tr.append(h("td", {}, open));
+    playCell = h("td", {}, r.video ? h("a", { href: r.video, target: "_blank", rel: "noopener", textContent: "Play" }) : "");
+    tr.append(playCell);
     const x = h("button", { className: "danger", textContent: "Delete", ariaLabel: "Delete row" });
     x.onclick = async () => { await db.from("goals").delete().eq("id", r.id); player(id); };
     tr.append(h("td", {}, x));
-    tbody.append(tr);
-  });
-  app.append(h("div", { className: "wrap" }, h("table", {}, h("thead", {}, thead), tbody)));
+    return tr;
+  }
+
+  rows.forEach(r => tbody.append(renderRow(r)));
+  if (!rows.length || !isBlank(rows[rows.length - 1])) await addNext();
 }
 
 function route() {
@@ -143,7 +195,7 @@ function route() {
 window.addEventListener("hashchange", route);
 document.addEventListener("visibilitychange", () => {
   const a = document.activeElement;
-  if (!document.hidden && !(a && a.tagName === "INPUT")) route();
+  if (!document.hidden && !(a && (a.tagName === "INPUT" || a.tagName === "SELECT"))) route();
 });
 route();
 </script>
