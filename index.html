@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Player Goals</title>
+<style>
+:root{--bg:#f5f7f2;--card:#fff;--ink:#14231a;--mute:#5d6f63;--line:#d5ddd3;--accent:#1b6b3a;--accent-ink:#fff;--danger:#b3261e}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1a13;--card:#17251c;--ink:#eaf2ec;--mute:#9bb0a2;--line:#2b3f32;--accent:#4cc37a;--accent-ink:#06210f;--danger:#ff8a80}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 "Avenir Next",system-ui,sans-serif}
+main{max-width:900px;margin:0 auto;padding:20px 16px 60px}
+h1{font-size:28px;margin:8px 0 18px;letter-spacing:-.02em}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--line);background:var(--card);border-radius:10px;padding:10px 14px}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+button.danger{color:var(--danger)}
+button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:1px}
+.players{display:grid;gap:10px}
+.player{display:flex;justify-content:space-between;align-items:center;width:100%;text-align:left;padding:18px;font-size:20px;font-weight:600}
+.player small{color:var(--mute);font-weight:400;font-size:14px}
+.add{display:flex;gap:8px;margin-top:18px}
+.add input{flex:1;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--card)}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
+.wrap{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+table{border-collapse:collapse;width:100%;min-width:720px}
+th{text-align:left;font-size:14px;color:var(--mute);padding:10px 8px;border-bottom:1px solid var(--line);font-weight:600}
+td{padding:4px;border-bottom:1px solid var(--line)}
+td input{width:100%;padding:8px;border:1px solid transparent;border-radius:8px;background:transparent}
+td input:focus{border-color:var(--accent);background:var(--bg)}
+.empty{padding:24px;color:var(--mute)}
+.msg{color:var(--danger);padding:12px 0}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script>
+const SUPABASE_URL = "https://flpzqbrotramqooshljg.supabase.co";
+const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZscHpxYnJvdHJhbXFvb3NobGpnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMDc3MjAsImV4cCI6MjExMTc4MzcyMH0.JE0VAz1g1L1P0qeT3SRTyyqZ14F71dhu38nP40AwIUg";
+
+const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const app = document.getElementById("app");
+const COLS = [
+  ["name", "Name", "text"],
+  ["goal_no", "Goal number", "number"],
+  ["date", "Date", "date"],
+  ["opponent", "Opponent", "text"],
+  ["video", "Video link", "url"]
+];
+
+function h(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  Object.assign(e, props);
+  kids.flat().forEach(k => e.append(k));
+  return e;
+}
+
+async function home() {
+  app.replaceChildren(h("h1", { textContent: "Players" }));
+  const [{ data: players, error }, { data: goals }] = await Promise.all([
+    db.from("players").select("*").order("created_at"),
+    db.from("goals").select("player_id")
+  ]);
+  if (error) return app.append(h("div", { className: "msg", textContent: "Could not load players: " + error.message }));
+  const counts = {};
+  (goals || []).forEach(g => counts[g.player_id] = (counts[g.player_id] || 0) + 1);
+  const list = h("div", { className: "players" });
+  players.forEach(p => {
+    const b = h("button", { className: "player" },
+      h("span", { textContent: p.name }),
+      h("small", { textContent: (counts[p.id] || 0) + " rows" }));
+    b.onclick = () => { location.hash = p.id; };
+    list.append(b);
+  });
+  const input = h("input", { placeholder: "New player name" });
+  const add = h("button", { className: "primary", textContent: "Add player" });
+  add.onclick = async () => {
+    const name = input.value.trim();
+    if (!name) return;
+    await db.from("players").insert({ name });
+    home();
+  };
+  app.append(list, h("div", { className: "add" }, input, add));
+}
+
+async function player(id) {
+  const { data: p } = await db.from("players").select("*").eq("id", id).single();
+  if (!p) return home();
+  const { data: rows, error } = await db.from("goals").select("*").eq("player_id", id).order("created_at");
+  app.replaceChildren();
+  const back = h("button", { textContent: "Back" });
+  back.onclick = () => { location.hash = ""; };
+  app.append(back, h("h1", { textContent: p.name }));
+  if (error) return app.append(h("div", { className: "msg", textContent: error.message }));
+
+  const addRow = h("button", { className: "primary", textContent: "Add row" });
+  addRow.onclick = async () => { await db.from("goals").insert({ player_id: id }); player(id); };
+  const exp = h("button", { textContent: "Download Excel (CSV)" });
+  exp.onclick = () => {
+    const esc = v => '"' + String(v ?? "").replace(/"/g, '""') + '"';
+    const csv = [COLS.map(c => esc(c[1])).join(",")]
+      .concat(rows.map(r => COLS.map(c => esc(r[c[0]])).join(","))).join("\n");
+    const a = h("a", { href: URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv" })), download: p.name + ".csv" });
+    a.click();
+  };
+  const del = h("button", { className: "danger", textContent: "Delete player" });
+  del.onclick = async () => {
+    if (!confirm("Delete " + p.name + " and all rows?")) return;
+    await db.from("players").delete().eq("id", id);
+    location.hash = "";
+  };
+  app.append(h("div", { className: "bar" }, addRow, exp, del));
+
+  if (!rows.length) return app.append(h("div", { className: "empty", textContent: "No rows yet. Tap Add row to start." }));
+
+  const thead = h("tr", {}, ...COLS.map(c => h("th", { textContent: c[1] })), h("th", { textContent: "Open" }), h("th"));
+  const tbody = h("tbody");
+  rows.forEach(r => {
+    const tr = h("tr");
+    COLS.forEach(([key, label, type]) => {
+      const inp = h("input", { type, value: r[key] ?? "", ariaLabel: label });
+      inp.onchange = async () => {
+        const v = inp.value === "" ? null : (type === "number" ? Number(inp.value) : inp.value);
+        await db.from("goals").update({ [key]: v }).eq("id", r.id);
+      };
+      tr.append(h("td", {}, inp));
+    });
+    const open = r.video ? h("a", { href: r.video, target: "_blank", rel: "noopener", textContent: "Play" }) : h("span");
+    tr.append(h("td", {}, open));
+    const x = h("button", { className: "danger", textContent: "Delete", ariaLabel: "Delete row" });
+    x.onclick = async () => { await db.from("goals").delete().eq("id", r.id); player(id); };
+    tr.append(h("td", {}, x));
+    tbody.append(tr);
+  });
+  app.append(h("div", { className: "wrap" }, h("table", {}, h("thead", {}, thead), tbody)));
+}
+
+function route() {
+  const id = location.hash.slice(1);
+  id ? player(id) : home();
+}
+window.addEventListener("hashchange", route);
+document.addEventListener("visibilitychange", () => {
+  const a = document.activeElement;
+  if (!document.hidden && !(a && a.tagName === "INPUT")) route();
+});
+route();
+</script>
+</body>
+</html>
